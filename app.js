@@ -46,7 +46,14 @@ function emergencyWipe(){
 const DEFAULT_PIN = '1234';
 // URL del Apps Script — se rellena una vez que Daniel lo despliega.
 // Al poner la URL aquí todos los usuarios sincronizan sin configurar nada.
-const SCRIPT_URL_EMBEDDED = 'https://script.google.com/macros/s/AKfycbyj8eMYs7g3opX1JAg2ySHLXDA09eQ6CCRosdUdaAcYDH0S2eaC9LBtqcrxGp_J5Pf-/exec';
+const SCRIPT_URL_EMBEDDED = '';
+// Clave de acceso: cada equipo la guarda al primer ingreso. Nunca va en el código.
+const claveApp = () => DB.get('claveApp','');
+function pedirServidor(url, datos, opciones){
+  return fetch(url, { method:'POST', body:new URLSearchParams({ clave:claveApp(), ...datos }), credentials:'omit', ...(opciones||{}) });
+}
+// PIN personal, guardado solo en este equipo.
+const pinDe = u => (DB.get('pines',{})||{})[u && u.nombre] || '';
 const TALLERES = ['UV19 AM27','VILLA MACUL M-J','CUMBRES ANDINAS','UV18','VM 2.0',
   'VILLA EL SALITRE','LA FUNDACIÓN','MANUAL','NUEVA VIDA','UV19 PM',
   'SAN SEBASTIAN','EXPERIENCIA Y JUVENTUD'];
@@ -281,6 +288,7 @@ async function pushSetup(scriptUrl, userName){
     // Enviar suscripción al GAS
     if(scriptUrl){
       const body = new URLSearchParams({
+        clave: claveApp(),
         action: 'subscribe',
         user: userName || '?',
         subscription: JSON.stringify(sub),
@@ -311,12 +319,13 @@ async function backupToDrive(scriptUrl, userName){
       sessionLog: DB.get('sessionLog', {}),
       sessionNotes: DB.get('sessionNotes', {}),
     };
-    const body = new URLSearchParams({
+    const body = {
       action: 'backup',
       user: userName || '?',
       snapshot: JSON.stringify(snapshot),
-    });
-    await fetch(scriptUrl, { method:'POST', body, mode:'no-cors' });
+    };
+    const resp = await (await pedirServidor(scriptUrl, body)).json();
+    if(resp.status!=='ok') return { ok:false, reason:resp.message||'El servidor no guardó el respaldo' };
     auditLog('backup_drive', `${snapshot.patients.length} pacientes`, 'security');
     return { ok:true, count: snapshot.patients.length };
   }catch(e){
@@ -2430,6 +2439,7 @@ function ViewConfig({patients,setPatients,toast,syncConfig,setSyncConfig,userSes
   const [tab,setTab]       = useState('sync');
   const [wipeInput,setWipeInput] = useState('');
   const [urlInput,setUrl]  = useState(()=>DB.get('scriptUrl','')||SCRIPT_URL_EMBEDDED||'');
+  const [claveInput,setClaveInput] = useState(()=>claveApp());
   const [testing,setTest]  = useState(false);
   const [diagResult,setDiag] = useState(null); // {ok, msg, pacs, raw}
 
@@ -2439,7 +2449,8 @@ function ViewConfig({patients,setPatients,toast,syncConfig,setSyncConfig,userSes
     setSyncConfig(cfg);
     if(setScriptUrlProp) setScriptUrlProp(u);
     DB.set('scriptUrl', u);
-    toast(u ? '✅ URL guardada' : '⚠️ URL eliminada');
+    DB.set('claveApp', claveInput.trim());
+    toast(u ? '✅ URL y clave guardadas' : '⚠️ URL eliminada');
   }
 
   async function testConnection(){
@@ -2449,9 +2460,7 @@ function ViewConfig({patients,setPatients,toast,syncConfig,setSyncConfig,userSes
     const controller = new AbortController();
     const timer = setTimeout(()=>controller.abort(), 20000);
     try{
-      const r = await fetch(`${u}?action=all&t=${Date.now()}`, {
-        credentials:'omit', signal:controller.signal
-      });
+      const r = await pedirServidor(u, { action:'all' }, { signal:controller.signal });
       clearTimeout(timer);
       const text = await r.text();
       let j;
@@ -2697,7 +2706,7 @@ function ViewConfig({patients,setPatients,toast,syncConfig,setSyncConfig,userSes
       React.createElement('div',{className:'card'},
         React.createElement('div',{className:'card-title'},'🔗 URL del Apps Script'),
         React.createElement('div',{style:{fontSize:12,color:'#666',marginBottom:8,lineHeight:1.5}},
-          'La URL ya está embebida en la app. Solo cámbiala si redespliegaste con una URL distinta.'),
+          'Cámbiala solo si se instaló un servidor nuevo. La clave de acceso la entrega Daniel.'),
         React.createElement('textarea',{
           value:urlInput,
           onChange:e=>setUrl(e.target.value),
@@ -2705,6 +2714,11 @@ function ViewConfig({patients,setPatients,toast,syncConfig,setSyncConfig,userSes
           style:{width:'100%',boxSizing:'border-box',borderRadius:10,border:'1px solid #ddd',
                  padding:8,fontSize:11,fontFamily:'monospace',resize:'vertical'},
           placeholder:'https://script.google.com/macros/s/...'
+        }),
+        React.createElement('input',{
+          type:'password', autoComplete:'off', value:claveInput, 'aria-label':'Clave de acceso',
+          onChange:e=>setClaveInput(e.target.value), placeholder:'Clave de acceso',
+          style:{width:'100%',boxSizing:'border-box',borderRadius:10,border:'1px solid #ddd',padding:10,fontSize:14,marginTop:8}
         }),
         React.createElement('div',{style:{display:'flex',gap:8,marginTop:8}},
           React.createElement('button',{
@@ -2714,7 +2728,7 @@ function ViewConfig({patients,setPatients,toast,syncConfig,setSyncConfig,userSes
           React.createElement('button',{
             className:'btn btn-primary',style:{flex:2,fontSize:13},
             onClick:saveUrl
-          },'💾 Guardar URL')
+          },'💾 Guardar')
         )
       ),
 
@@ -4785,16 +4799,16 @@ function ViewAgenda({ toast }) {
 const ROLES = { JEFE: 'jefe', KINE: 'kine' };
 
 const USUARIOS_DEFAULT = [
-  { nombre:'DANIEL',  email:'daniel.moyav@gmail.com', rol:ROLES.JEFE, color:'#C00000', pin:'1234', talleres:[] },
-  { nombre:'SILVANA', displayNombre:'Silvana', tipoRutinas:'cognitivo', email:'silvana@cesfam.cl', rol:ROLES.KINE, color:'#8E44AD', pin:'2222',
+  { nombre:'DANIEL',  email:'daniel.moyav@gmail.com', rol:ROLES.JEFE, color:'#C00000', talleres:[] },
+  { nombre:'SILVANA', displayNombre:'Silvana', tipoRutinas:'cognitivo', email:'silvana@cesfam.cl', rol:ROLES.KINE, color:'#8E44AD',
     talleres:['VM 2.0','VILLA EL SALITRE','CUMBRES ANDINAS','NUEVA VIDA','LA FUNDACIÓN','SAN SEBASTIAN','EXPERIENCIA Y JUVENTUD'] },
-  { nombre:'JORGE',   email:'jorge@cesfam.cl',         rol:ROLES.KINE, color:'#2471A3', pin:'3333',
+  { nombre:'JORGE',   email:'jorge@cesfam.cl',         rol:ROLES.KINE, color:'#2471A3',
     talleres:['UV19 AM27','UV18','VILLA MACUL M-J'] },
-  { nombre:'ANITA',   displayNombre:'Ani', tipoRutinas:'cognitivo', email:'anita@cesfam.cl', rol:ROLES.KINE, color:'#17A589', pin:'4444',
+  { nombre:'ANITA',   displayNombre:'Ani', tipoRutinas:'cognitivo', email:'anita@cesfam.cl', rol:ROLES.KINE, color:'#17A589',
     talleres:['UV19 PM','VILLA EL SALITRE','LA FUNDACIÓN'] },
-  { nombre:'GONZALO', email:'gonzalo@cesfam.cl',       rol:ROLES.KINE, color:'#D68910', pin:'5555',
+  { nombre:'GONZALO', email:'gonzalo@cesfam.cl',       rol:ROLES.KINE, color:'#D68910',
     talleres:['UV19 PM'] },
-  { nombre:'KINE1',   email:'kine1@cesfam.cl',         rol:ROLES.KINE, color:'#1A5276', pin:'6666',
+  { nombre:'KINE1',   email:'kine1@cesfam.cl',         rol:ROLES.KINE, color:'#1A5276',
     talleres:[] },
 ];
 
@@ -5206,10 +5220,7 @@ function ViewControlMaestro({ scriptUrl, toast }) {
     if(!secret){ setMsg('⚠️ Guarda la clave admin primero'); return; }
     setLoading(true); setMsg('');
     try{
-      const r = await fetch(
-        `${url}?action=admin&secret=${encodeURIComponent(secret)}&cmd=${cmd}&val=${val}&t=${Date.now()}`,
-        { credentials:'omit' }
-      );
+      const r = await pedirServidor(url, { action:'admin', secret, cmd, val });
       const j = await r.json();
       if(j.status==='ok'){
         setMsg(j.msg || '✅ OK');
@@ -5244,8 +5255,8 @@ function ViewControlMaestro({ scriptUrl, toast }) {
       React.createElement('div',{className:'card-title'},'🔑 Clave de administración'),
       React.createElement('div',{style:{fontSize:12,color:'#777',marginBottom:10,lineHeight:1.5}},
         'Esta clave debe coincidir con el valor de ',
-        React.createElement('code',null,'ADMIN_SECRET'),
-        ' en tu archivo Code.gs. Solo se guarda en este dispositivo.'),
+        React.createElement('code',null,'CLAVE_ADMIN'),
+        ' en las propiedades del script. Solo se guarda en este dispositivo.'),
       React.createElement('div',{style:{display:'flex',gap:8}},
         React.createElement('input',{
           type:'password', value:secretInput,
@@ -5387,7 +5398,7 @@ function LockScreen({ user, onUnlock, onWipe }) {
     const next=pin+k; setPin(next); setError('');
     if(next.length===4){
       setTimeout(()=>{
-        if(next===user.pin){
+        if(next===pinDe(user)){
           DB.set(FAIL_KEY,0); DB.del(UNTIL_KEY);
           onUnlock();
         } else {
@@ -5448,10 +5459,53 @@ function LockScreen({ user, onUnlock, onWipe }) {
   );
 }
 
+// Primer ingreso en este equipo: valida la clave con el servidor y crea un PIN personal.
+function PrimerIngreso({ user, onListo, onVolver }) {
+  const [url, setUrl]     = useState(SCRIPT_URL_EMBEDDED);
+  const [clave, setClave] = useState('');
+  const [p1, setP1]       = useState('');
+  const [p2, setP2]       = useState('');
+  const [err, setErr]     = useState('');
+  const [ocupado, setOcupado] = useState(false);
+  async function crear(e) {
+    e.preventDefault();
+    const u = (url||'').trim(), c = clave.trim();
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u)) return setErr('Revisa la dirección del servidor. Debe terminar en /exec.');
+    if (!c) return setErr('Escribe la clave de acceso.');
+    if (!/^\d{4}$/.test(p1)) return setErr('El PIN debe tener 4 números.');
+    if (/^(\d)\1{3}$/.test(p1) || '0123456789'.includes(p1) || '9876543210'.includes(p1)) return setErr('Elige un PIN menos fácil de adivinar.');
+    if (p1 !== p2) return setErr('Los PIN no coinciden.');
+    setOcupado(true); setErr('');
+    try {
+      const r = await (await pedirServidor(u, { action:'verificar', clave:c })).json();
+      if (r.status !== 'ok') { setErr('El servidor no aceptó la clave.'); setOcupado(false); return; }
+    } catch (x) { setErr('No se pudo conectar con el servidor. Revisa internet y la dirección.'); setOcupado(false); return; }
+    DB.set('claveApp', c); DB.set('scriptUrl', u); DB.set('autoSync', { url:u, enabled:true });
+    DB.set('pines', { ...(DB.get('pines',{})||{}), [user.nombre]: p1 });
+    onListo();
+  }
+  const campo = (id, label, val, set, extra) => React.createElement('div', { style:{ marginBottom:12 } },
+    React.createElement('label', { htmlFor:id, style:{ display:'block', fontSize:14, fontWeight:700, marginBottom:4 } }, label),
+    React.createElement('input', { id, value:val, onChange:e=>set(e.target.value), autoComplete:'off',
+      style:{ width:'100%', boxSizing:'border-box', borderRadius:10, border:'none', padding:'12px', fontSize:16, color:'#14242B', background:'#fff' }, ...(extra||{}) }));
+  return React.createElement('div', { style:{ position:'fixed', inset:0, overflowY:'auto', background:'#1A3A5C', color:'#fff', fontFamily:"'Segoe UI',Arial,sans-serif", zIndex:999 } },
+    React.createElement('form', { onSubmit:crear, noValidate:true, style:{ maxWidth:360, margin:'0 auto', padding:'48px 20px' } },
+      React.createElement('div', { style:{ fontSize:22, fontWeight:800, marginBottom:6 } }, 'Primer ingreso de ' + (user.displayNombre||user.nombre)),
+      React.createElement('div', { style:{ fontSize:14, lineHeight:1.5, marginBottom:18 } }, 'Se hace una vez en este equipo. Pide la clave de acceso a Daniel.'),
+      !SCRIPT_URL_EMBEDDED && campo('pi-url', 'Dirección del servidor', url, setUrl, { type:'url' }),
+      campo('pi-clave', 'Clave de acceso', clave, setClave, { type:'password' }),
+      campo('pi-p1', 'Crea tu PIN de 4 números', p1, setP1, { type:'password', inputMode:'numeric', maxLength:4 }),
+      campo('pi-p2', 'Repite tu PIN', p2, setP2, { type:'password', inputMode:'numeric', maxLength:4 }),
+      React.createElement('div', { role:'alert', style:{ minHeight:22, color:'#FFD966', fontSize:14, marginBottom:8 } }, err),
+      React.createElement('button', { type:'submit', disabled:ocupado, style:{ width:'100%', border:'none', borderRadius:12, padding:14, fontSize:16, fontWeight:800, background:'#fff', color:'#1A3A5C' } }, ocupado ? 'Comprobando…' : 'Entrar'),
+      React.createElement('button', { type:'button', onClick:onVolver, style:{ width:'100%', border:'1px solid rgba(255,255,255,.6)', borderRadius:12, padding:13, fontSize:15, marginTop:10, background:'none', color:'#fff' } }, 'Volver')));
+}
+
 function LoginScreen({ onLogin, usuarios }) {
   const [selUser, setSelUser] = useState(null);
   const [pin, setPin]         = useState('');
   const [error, setError]     = useState('');
+  const [nuevoPin, setNuevoPin] = useState(false);
 
   function handleKey(k) {
     if (!k) return;
@@ -5461,7 +5515,7 @@ function LoginScreen({ onLogin, usuarios }) {
     setError('');
     if (next.length === 4) {
       setTimeout(() => {
-        if (next === selUser.pin) {
+        if (next === pinDe(selUser)) {
           onLogin({ ...selUser, isLocal: true });
         } else {
           setError('PIN incorrecto');
@@ -5525,6 +5579,12 @@ function LoginScreen({ onLogin, usuarios }) {
     )
   );
 
+  if (!pinDe(selUser) || !claveApp() || nuevoPin) return React.createElement(PrimerIngreso, {
+    user: selUser,
+    onListo: () => { setNuevoPin(false); onLogin({ ...selUser, isLocal: true }); },
+    onVolver: () => { setNuevoPin(false); setSelUser(null); setPin(''); },
+  });
+
   // ── Paso 2: PIN ────────────────────────────────────────────────────
   return React.createElement('div', { style: {
     position:'fixed', inset:0,
@@ -5567,7 +5627,8 @@ function LoginScreen({ onLogin, usuarios }) {
           visibility: k==='' ? 'hidden' : 'visible',
         }
       }, k))
-    )
+    ),
+    React.createElement('button', { onClick: () => setNuevoPin(true), style: { marginTop:22, background:'none', border:'none', color:'#fff', textDecoration:'underline', fontSize:14, padding:12, cursor:'pointer' } }, 'Olvidé mi PIN')
   );
 }
 
@@ -6356,10 +6417,7 @@ function App(){
     const timer = setTimeout(() => controller.abort(), 25000); // 25s timeout
 
     try {
-      const res = await fetch(`${url}?action=all&t=${Date.now()}`, {
-        credentials: 'omit',
-        signal: controller.signal,
-      });
+      const res = await pedirServidor(url, { action:'all' }, { signal: controller.signal });
       clearTimeout(timer);
 
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -6504,7 +6562,8 @@ function App(){
   ];
 
   // Login multi-usuario
-  if(!currentUser) return React.createElement(LoginScreen,{
+  // Sin PIN personal o sin clave se pide el primer ingreso; los datos del equipo no se tocan.
+  if(!currentUser || !pinDe(currentUser) || !claveApp()) return React.createElement(LoginScreen,{
     usuarios,
     onLogin: (user) => {
       setCurrentUser(user);

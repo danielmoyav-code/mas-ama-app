@@ -7,10 +7,27 @@
 var GESTION_ID    = '1ibqTB2gfe-E5s2ceeg8Hak_hhVxnJNjtUE0111qiso0';
 var ASISTENCIA_ID = '15w4ljtG_blkgbgpjjMLQMp2rRP29uV33iQOyCPss9yM';
 
-// Clave secreta para comandos de administración remota.
-// Solo Daniel la conoce. No aparece en el código de la app.
-// Puedes cambiarla por cualquier texto que solo tú sepas.
-var ADMIN_SECRET  = 'MASAMA_CTRL_2026_DANIEL';
+// Las claves viven en Propiedades del script, nunca en este archivo.
+// Ejecuta crearClaves() una vez y copia los valores desde el registro de ejecución.
+//   CLAVE_APP    la usa cada kinesiólogo al ingresar por primera vez en su equipo
+//   CLAVE_ADMIN  solo para Control Maestro
+function clave_(nombre) { return PropertiesService.getScriptProperties().getProperty(nombre) || ''; }
+
+function crearClaves() {
+  ['CLAVE_APP', 'CLAVE_ADMIN'].forEach(function (n) {
+    var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, Utilities.getUuid() + Utilities.getUuid());
+    var abc = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', c = '';
+    for (var i = 0; i < 20; i++) c += abc.charAt((bytes[i] + 256) % 256 % abc.length) + (i % 5 === 4 && i < 19 ? '-' : '');
+    PropertiesService.getScriptProperties().setProperty(n, c);
+    Logger.log(n + ': ' + c);
+  });
+}
+
+// Si la clave no está creada, nadie entra.
+function autorizado_(valor, nombre) {
+  var real = clave_(nombre);
+  return real.length >= 20 && String(valor || '').trim().toUpperCase() === real;
+}
 
 // ── Índices de columna en hoja PLANILLA (base 0) ─────────────────
 var C = {
@@ -50,37 +67,22 @@ var C = {
 };
 
 // ── Entrada HTTP ──────────────────────────────────────────────────
-function doGet(e) {
-  var p = e.parameter || {};
+function doGet() {
+  return output({ status: 'error', message: 'No autorizado' });
+}
 
-  // ── Comandos de Control Maestro ───────────────────────────────────
-  if (p.action === 'admin') {
-    if (!ADMIN_SECRET || p.secret !== ADMIN_SECRET) {
-      return output({ status: 'error', message: 'No autorizado' });
-    }
-    return handleAdminCommand(p.cmd, p.val);
-  }
-
-  // ── Diagnóstico EMPAM (para verificar que las fechas sean correctas) ─
+// Entrega datos solo a equipos con la clave de acceso.
+function handleDatos(p) {
+  if (p.action === 'verificar') return output({ status: 'ok' });
   if (p.action === 'empam') {
-    try {
-      var r = diagnosticoEmpam();
-      r.status = 'ok';
-      return output(r);
-    } catch(err) {
-      return output({ status: 'error', message: err.toString() });
-    }
+    var r = diagnosticoEmpam();
+    r.status = 'ok';
+    return output(r);
   }
-
-  // ── Datos normales ────────────────────────────────────────────────
-  try {
-    var result = construirDatos();
-    result.status    = 'ok';
-    result.timestamp = new Date().toISOString();
-    return output(result);
-  } catch (err) {
-    return output({ status: 'error', message: err.toString() });
-  }
+  var result = construirDatos();
+  result.status    = 'ok';
+  result.timestamp = new Date().toISOString();
+  return output(result);
 }
 
 function handleAdminCommand(cmd, val) {
@@ -568,11 +570,17 @@ function doPost(e) {
     var p = e.parameter || {};
     var action = p.action || '';
 
+    if (action === 'admin' || action === 'push') {
+      if (!autorizado_(p.secret, 'CLAVE_ADMIN')) return output({ status: 'error', message: 'No autorizado' });
+      return action === 'admin' ? handleAdminCommand(p.cmd, p.val) : handleAdminPush(p);
+    }
+    if (!autorizado_(p.clave, 'CLAVE_APP')) return output({ status: 'error', message: 'No autorizado' });
+
+    if (action === 'all' || action === 'empam' || action === 'verificar') return handleDatos(p);
     if (action === 'backup')     return handleBackup(p);
     if (action === 'subscribe')  return handleSubscribe(p);
     if (action === 'unsubscribe')return handleUnsubscribe(p);
     if (action === 'rem')        return handleRemRequest(p);
-    if (action === 'push')       return handleAdminPush(p);
 
     return output({ status: 'error', message: 'Acción desconocida: ' + action });
   } catch (err) {
@@ -737,9 +745,6 @@ function sendPushToAll(title, body, extra) {
 
 // Endpoint manual para que la app dispare un push (vía admin secret)
 function handleAdminPush(p) {
-  if (p.secret !== ADMIN_SECRET) {
-    return output({ status: 'error', message: 'No autorizado' });
-  }
   var r = sendPushToAll(p.title || '🚨 MAS AMA', p.body || 'Notificación', null);
   return output({ status: 'ok', count: r.count });
 }

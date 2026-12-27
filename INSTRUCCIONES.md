@@ -1,3 +1,16 @@
+# Instalar el servidor con clave de acceso
+
+1. En Apps Script, pega el nuevo `Code.gs` y guarda.
+2. Ejecuta `crearClaves`. Copia CLAVE_APP y CLAVE_ADMIN desde el registro de ejecución y guárdalas en un lugar seguro.
+3. Archiva la implementación antigua: Implementar > Administrar implementaciones.
+4. Crea otra: Implementar > Nueva implementación > Aplicación web, ejecutar como "Yo", acceso "Cualquier persona". Sin la clave no entrega datos.
+5. Publica la app (une la rama `clave-de-acceso` a `main`).
+6. Cada kinesiólogo ingresa una vez con la dirección nueva, CLAVE_APP y un PIN propio.
+
+Para cambiar las claves, ejecuta `crearClaves` otra vez y repite el paso 6.
+
+---
+
 # MAS AMA PWA — Instrucciones de instalación
 
 ## ¿Qué es esto?
